@@ -8,20 +8,71 @@ import { exportCollage } from '../utils/collageExport';
 
 type Mode = 'single' | 'sheet';
 
+// ── Custom sheet form state ───────────────────────────────────────────────────
+
+interface CustomSheetForm {
+  width: string;
+  height: string;
+  unit: 'in' | 'mm';
+  margin: string;
+  gap: string;
+}
+
+const DEFAULT_CUSTOM_SHEET: CustomSheetForm = {
+  width: '4',
+  height: '4',
+  unit: 'in',
+  margin: '0',
+  gap: '0',
+};
+
+function buildCustomSheet(f: CustomSheetForm): PrintSheet {
+  const toIn = (v: string) => {
+    const n = Math.max(0, parseFloat(v) || 0);
+    return f.unit === 'mm' ? n / 25.4 : n;
+  };
+  const w = Math.max(0.5, toIn(f.width));
+  const h = Math.max(0.5, toIn(f.height));
+  return {
+    id: 'custom',
+    name: `${f.width} × ${f.height} ${f.unit}`,
+    widthIn: w,
+    heightIn: h,
+    marginIn: Math.min(toIn(f.margin), w / 4),
+    gapIn: Math.min(toIn(f.gap), w / 8),
+  };
+}
+
+// ── Component ─────────────────────────────────────────────────────────────────
+
 interface Props {
   country: CountryConfig;
   imageSrc: string | null;
   croppedAreaPixels: Area | null;
 }
 
+const CUSTOM_SENTINEL = '__custom__';
+
 export default function DownloadPanel({ country, imageSrc, croppedAreaPixels }: Props) {
   const [mode, setMode] = useState<Mode>('single');
-  const [selectedSheet, setSelectedSheet] = useState<PrintSheet>(PRINT_SHEETS[0]);
+  const [selectedSheetId, setSelectedSheetId] = useState<string>(PRINT_SHEETS[0].id);
+  const [customForm, setCustomForm] = useState<CustomSheetForm>(DEFAULT_CUSTOM_SHEET);
   const [cutGuides, setCutGuides] = useState(true);
   const [isExporting, setIsExporting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const isCustomActive = selectedSheetId === CUSTOM_SENTINEL;
+  const customSheet = buildCustomSheet(customForm);
+  const selectedSheet: PrintSheet = isCustomActive
+    ? customSheet
+    : (PRINT_SHEETS.find((s) => s.id === selectedSheetId) ?? PRINT_SHEETS[0]);
+
+  const grid = computeGrid(selectedSheet, country.exportWidth, country.exportHeight);
   const disabled = !croppedAreaPixels || !imageSrc || isExporting;
+
+  function setField(key: keyof CustomSheetForm, value: string) {
+    setCustomForm((prev) => ({ ...prev, [key]: value }));
+  }
 
   async function handleDownload() {
     if (!imageSrc || !croppedAreaPixels) return;
@@ -66,8 +117,6 @@ export default function DownloadPanel({ country, imageSrc, croppedAreaPixels }: 
     }
   }
 
-  const grid = computeGrid(selectedSheet, country.exportWidth, country.exportHeight);
-
   return (
     <div className="flex flex-col gap-4">
       {/* ── Mode toggle ── */}
@@ -105,54 +154,118 @@ export default function DownloadPanel({ country, imageSrc, croppedAreaPixels }: 
       {/* ── Sheet mode ── */}
       {mode === 'sheet' && (
         <div className="flex flex-col gap-3">
-          {/* Sheet size cards */}
+          {/* Preset sheet cards */}
           <div className="grid grid-cols-2 gap-2.5">
             {PRINT_SHEETS.map((sheet) => {
               const g = computeGrid(sheet, country.exportWidth, country.exportHeight);
-              const active = selectedSheet.id === sheet.id;
+              const active = selectedSheetId === sheet.id;
               return (
-                <button
+                <SheetCard
                   key={sheet.id}
-                  onClick={() => setSelectedSheet(sheet)}
-                  className={[
-                    'flex items-center gap-3 rounded-xl border p-3 text-left transition-all',
-                    active
-                      ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300'
-                      : 'border-gray-200 bg-white hover:border-indigo-200 hover:bg-gray-50',
-                  ].join(' ')}
-                >
-                  {/* Mini grid preview */}
-                  <GridPreview cols={g.cols} rows={g.rows} active={active} />
-
-                  <div className="min-w-0">
-                    <p className={['text-sm font-semibold leading-tight', active ? 'text-indigo-700' : 'text-gray-700'].join(' ')}>
-                      {sheet.name}
-                    </p>
-                    <p className={['text-xs mt-0.5', active ? 'text-indigo-500' : 'text-gray-400'].join(' ')}>
-                      {g.total} photos · {g.cols}×{g.rows} grid
-                    </p>
-                  </div>
-                </button>
+                  name={sheet.name}
+                  cols={g.cols}
+                  rows={g.rows}
+                  active={active}
+                  onClick={() => setSelectedSheetId(sheet.id)}
+                />
               );
             })}
+
+            {/* Custom sheet card */}
+            {(() => {
+              const g = computeGrid(customSheet, country.exportWidth, country.exportHeight);
+              return (
+                <SheetCard
+                  name="Custom size"
+                  cols={g.cols}
+                  rows={g.rows}
+                  active={isCustomActive}
+                  custom
+                  onClick={() => setSelectedSheetId(CUSTOM_SENTINEL)}
+                />
+              );
+            })()}
           </div>
 
-          {/* Cut guide toggle + selected sheet pixel size */}
+          {/* Custom sheet form — visible only when Custom is selected */}
+          {isCustomActive && (
+            <div className="rounded-xl border border-indigo-100 bg-indigo-50/40 p-4 flex flex-col gap-3">
+              {/* Width × Height */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-gray-500 uppercase tracking-wide">Width</label>
+                  <InlineInput
+                    value={customForm.width}
+                    onChange={(v) => setField('width', v)}
+                    suffix={customForm.unit}
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-gray-500 uppercase tracking-wide">Height</label>
+                  <InlineInput
+                    value={customForm.height}
+                    onChange={(v) => setField('height', v)}
+                    suffix={customForm.unit}
+                  />
+                </div>
+              </div>
+
+              {/* Unit toggle */}
+              <div className="flex rounded-lg border border-gray-200 bg-white overflow-hidden text-sm">
+                {(['in', 'mm'] as const).map((u) => (
+                  <button
+                    key={u}
+                    onClick={() => setField('unit', u)}
+                    className={[
+                      'flex-1 py-1.5 font-medium transition-colors',
+                      customForm.unit === u
+                        ? 'bg-indigo-600 text-white'
+                        : 'text-gray-500 hover:bg-gray-50',
+                    ].join(' ')}
+                  >
+                    {u === 'in' ? 'Inches (in)' : 'Millimetres (mm)'}
+                  </button>
+                ))}
+              </div>
+
+              {/* Margin + Gap */}
+              <div className="grid grid-cols-2 gap-3">
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                    Margin
+                  </label>
+                  <InlineInput
+                    value={customForm.margin}
+                    onChange={(v) => setField('margin', v)}
+                    suffix={customForm.unit}
+                    placeholder="0"
+                  />
+                </div>
+                <div className="flex flex-col gap-1">
+                  <label className="text-xs font-medium text-gray-500 uppercase tracking-wide">
+                    Gap between photos
+                  </label>
+                  <InlineInput
+                    value={customForm.gap}
+                    onChange={(v) => setField('gap', v)}
+                    suffix={customForm.unit}
+                    placeholder="0"
+                  />
+                </div>
+              </div>
+
+              {/* Live summary */}
+              <p className="text-xs text-indigo-600 font-medium">
+                {grid.cols}×{grid.rows} grid · {grid.total} photos · {grid.sheetWPx}×{grid.sheetHPx} px
+              </p>
+            </div>
+          )}
+
+          {/* Cut guides toggle + sheet px size */}
           <div className="flex items-center justify-between px-1">
-            <label className="flex items-center gap-2 cursor-pointer select-none">
-              <div
-                onClick={() => setCutGuides((v) => !v)}
-                className={[
-                  'relative w-9 h-5 rounded-full transition-colors',
-                  cutGuides ? 'bg-indigo-500' : 'bg-gray-200',
-                ].join(' ')}
-              >
-                <div
-                  className={[
-                    'absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform',
-                    cutGuides ? 'translate-x-4' : 'translate-x-0.5',
-                  ].join(' ')}
-                />
+            <label className="flex items-center gap-2 cursor-pointer select-none" onClick={() => setCutGuides((v) => !v)}>
+              <div className={['relative w-9 h-5 rounded-full transition-colors', cutGuides ? 'bg-indigo-500' : 'bg-gray-200'].join(' ')}>
+                <div className={['absolute top-0.5 w-4 h-4 rounded-full bg-white shadow transition-transform', cutGuides ? 'translate-x-4' : 'translate-x-0.5'].join(' ')} />
               </div>
               <span className="text-sm text-gray-600">Cut guides</span>
             </label>
@@ -201,6 +314,73 @@ export default function DownloadPanel({ country, imageSrc, croppedAreaPixels }: 
   );
 }
 
+// ── Sheet card ────────────────────────────────────────────────────────────────
+
+interface SheetCardProps {
+  name: string;
+  cols: number;
+  rows: number;
+  active: boolean;
+  custom?: boolean;
+  onClick: () => void;
+}
+
+function SheetCard({ name, cols, rows, active, custom, onClick }: SheetCardProps) {
+  return (
+    <button
+      onClick={onClick}
+      className={[
+        'flex items-center gap-3 rounded-xl border p-3 text-left transition-all',
+        active
+          ? 'border-indigo-400 bg-indigo-50 ring-1 ring-indigo-300'
+          : 'border-gray-200 bg-white hover:border-indigo-200 hover:bg-gray-50',
+      ].join(' ')}
+    >
+      {custom ? (
+        <CustomGridIcon active={active} />
+      ) : (
+        <GridPreview cols={cols} rows={rows} active={active} />
+      )}
+      <div className="min-w-0">
+        <p className={['text-sm font-semibold leading-tight', active ? 'text-indigo-700' : 'text-gray-700'].join(' ')}>
+          {name}
+        </p>
+        <p className={['text-xs mt-0.5', active ? 'text-indigo-500' : 'text-gray-400'].join(' ')}>
+          {custom ? 'Enter any size' : `${cols * rows} photos · ${cols}×${rows} grid`}
+        </p>
+      </div>
+    </button>
+  );
+}
+
+// ── Inline number input ───────────────────────────────────────────────────────
+
+function InlineInput({ value, onChange, suffix, placeholder }: {
+  value: string;
+  onChange: (v: string) => void;
+  suffix?: string;
+  placeholder?: string;
+}) {
+  return (
+    <div className="relative flex items-center">
+      <input
+        type="number"
+        value={value}
+        min={0}
+        step="any"
+        placeholder={placeholder ?? '0'}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full rounded-lg border border-gray-200 bg-white px-3 py-2 text-sm text-gray-800
+                   placeholder-gray-300 focus:outline-none focus:ring-2 focus:ring-indigo-400
+                   focus:border-transparent transition pr-8"
+      />
+      {suffix && (
+        <span className="absolute right-3 text-xs text-gray-400 pointer-events-none">{suffix}</span>
+      )}
+    </div>
+  );
+}
+
 // ── Grid preview SVG ──────────────────────────────────────────────────────────
 
 function GridPreview({ cols, rows, active }: { cols: number; rows: number; active: boolean }) {
@@ -214,35 +394,40 @@ function GridPreview({ cols, rows, active }: { cols: number; rows: number; activ
   const rects: { x: number; y: number }[] = [];
   for (let r = 0; r < rows; r++) {
     for (let c = 0; c < cols; c++) {
-      rects.push({
-        x: pad + c * (cellW + gap),
-        y: pad + r * (cellH + gap),
-      });
+      rects.push({ x: pad + c * (cellW + gap), y: pad + r * (cellH + gap) });
     }
   }
 
   return (
     <svg
-      width={W}
-      height={H}
+      width={W} height={H}
       viewBox={`0 0 ${W} ${H}`}
       className={['rounded-md flex-shrink-0 border', active ? 'border-indigo-200' : 'border-gray-200'].join(' ')}
     >
       <rect width={W} height={H} fill={active ? '#eef2ff' : '#f9fafb'} />
       {rects.map((r, i) => (
-        <rect
-          key={i}
-          x={r.x} y={r.y}
-          width={cellW} height={cellH}
-          rx="0.8"
-          fill={active ? 'rgba(99,102,241,0.35)' : 'rgba(156,163,175,0.4)'}
-        />
+        <rect key={i} x={r.x} y={r.y} width={cellW} height={cellH} rx="0.8"
+          fill={active ? 'rgba(99,102,241,0.35)' : 'rgba(156,163,175,0.4)'} />
       ))}
     </svg>
   );
 }
 
-// ── Small inline icons ────────────────────────────────────────────────────────
+function CustomGridIcon({ active }: { active: boolean }) {
+  return (
+    <div className={[
+      'w-10 h-10 rounded-md flex-shrink-0 border flex items-center justify-center',
+      active ? 'border-indigo-200 bg-indigo-50' : 'border-gray-200 bg-gray-50',
+    ].join(' ')}>
+      <svg className={['w-5 h-5', active ? 'text-indigo-400' : 'text-gray-300'].join(' ')}
+        fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+        <path strokeLinecap="round" strokeLinejoin="round" d="M12 4v16m8-8H4" />
+      </svg>
+    </div>
+  );
+}
+
+// ── Mode icons ────────────────────────────────────────────────────────────────
 
 function SingleIcon({ active }: { active: boolean }) {
   return (
